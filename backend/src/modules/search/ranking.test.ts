@@ -28,6 +28,7 @@ describe('cosineSimilarity', () => {
 describe('queryTerms / hasKeywordMatch', () => {
   it('drops stopwords and duplicates', () => {
     expect(queryTerms('What is the price of the price?')).toEqual(['price']);
+    expect(queryTerms('can I try it for free')).toEqual(['try', 'free']);
   });
 
   it('matches word forms with a simple stem', () => {

@@ -5,7 +5,7 @@
  */
 
 const STOPWORDS = new Set(
-  'a an and are as at be but by do for from has have he her his how i in is it its me my of on or our she so that the their them they this to was we were what when where which who why will with you your'.split(
+  'a about all also an and any are as at be been but by can could did do does for from had has have he her his how i if in into is it its just me my no not of on or our she should so some than that the their them then there these they this those to was we were what when where which who why will with would you your'.split(
     ' ',
   ),
 );

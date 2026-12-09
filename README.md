@@ -13,6 +13,28 @@ Upload short videos (MP4/MOV, ≤ 90 s), get AI-generated transcripts, and searc
 
 ---
 
+## Demo access
+
+| Username   | Password     |
+| ---------- | ------------ |
+| `demo`     | `demo1234`   |
+| `reviewer` | `review1234` |
+
+These are the defaults from `AUTH_DEMO_USERS` in `.env.example`. Each account sees only its own videos.
+
+## Screenshots
+
+All screenshots are in [`docs/screenshots/`](docs/screenshots).
+
+| | |
+| --- | --- |
+| **Login** (HttpOnly cookie session)<br><img src="docs/screenshots/01-login.png" width="420"> | **Upload**: videos wait in `Pending`<br><img src="docs/screenshots/02-upload-pending.png" width="420"> |
+| **Live status**: `Pending` → `Transcribing` → `Ready`<br><img src="docs/screenshots/03-status-lifecycle.png" width="420"> | **Validation**: shorts over 90 s are rejected<br><img src="docs/screenshots/04-upload-rejected.png" width="420"> |
+| **Search across all transcripts**: "espresso drinks" finds "cappuccino"<br><img src="docs/screenshots/05-global-search.png" width="420"> | **Transcript + semantic search**: "what should I pack" finds "water and good boots"<br><img src="docs/screenshots/06-transcript-semantic-search.png" width="420"> |
+| **Semantic + keyword highlight** with match scores<br><img src="docs/screenshots/07-transcript-keyword-highlight.png" width="420"> | **OpenAPI / Swagger UI** at `/api/docs`<br><img src="docs/screenshots/08-swagger.png" width="420"> |
+
+---
+
 ## Quick start
 
 Requirements: Docker with Compose v2.
@@ -29,9 +51,9 @@ docker compose up --build
 | OpenAPI JSON     | http://localhost:8080/api/openapi.json |
 | Health           | http://localhost:8080/api/health       |
 
-Log in with **`demo` / `demo1234`** (or `reviewer` / `review1234`). Each user sees only their own videos.
+Log in with **`demo` / `demo1234`** (or `reviewer` / `review1234`). See [Demo access](#demo-access).
 
-**Sample data:** [`samples/`](samples) contains `hiking-trail.mp4` (19.7 s) and `product-pricing.mov` (19.4 s), both with speech, plus `too-long-100s.mp4`, which the app rejects. Try queries like *"what should I pack for the climb"*, *"espresso drinks"* or *"can I try it for free"*. None of them share a word with the transcript, but they still find the right moments.
+**Sample data:** [`samples/`](samples) contains four short videos with speech: `hiking-trail.mp4`, `product-pricing.mov`, `garlic-pasta-recipe.mp4` and `lisbon-travel-tips.mov` (17–20 s each). It also has `too-long-100s.mp4`, which the app rejects. Try queries like *"what should I pack for the climb"*, *"espresso drinks"* or *"can I try it for free"*. None of them share a word with the transcript, but they still find the right moments.
 
 > **No Cloudflare account?** Set `STORAGE_DRIVER=local` and leave the `R2_*` values empty. Files then go to a Docker volume through the same storage interface.
 

@@ -4,6 +4,8 @@ import { queryTerms, splitHighlights } from './highlight';
 describe('queryTerms', () => {
   it('drops stopwords, short words and duplicates', () => {
     expect(queryTerms('What is the Price of the price, a?')).toEqual(['price']);
+    // Auxiliaries like "can" must not highlight words such as "cancel".
+    expect(queryTerms('can I try it for free')).toEqual(['try', 'free']);
   });
 });
 

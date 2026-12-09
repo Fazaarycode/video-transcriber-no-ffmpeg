@@ -6,3 +6,6 @@ coverage/
 !.env.example
 backend/data/
 .DS_Store
+
+# Large generated output from tools/synthetic-shorts (hundreds of MB)
+samples/synthetic/
