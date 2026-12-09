@@ -1,0 +1,89 @@
+# Shorts Transcriber: `docker compose up --build`, then open http://localhost:8080
+#
+#   web (nginx: SPA + /api reverse proxy) ──▶ api (Express) ──▶ db (Postgres)
+#                                              │                  ▲
+#                                              ▼                  │
+#                             Cloudflare R2 ◀── worker (Gemini STT + embeddings)
+#
+# Memory limits keep the stack light (~450 MB total).
+name: shorts-transcriber
+
+x-backend: &backend
+  image: shorts-transcriber-backend:local
+  env_file: .env
+  environment: &backend-env
+    NODE_ENV: production
+    DATABASE_URL: postgres://${POSTGRES_USER:-shorts}:${POSTGRES_PASSWORD:-shorts}@db:5432/${POSTGRES_DB:-shorts}
+    LOCAL_STORAGE_DIR: /app/data/storage
+  volumes:
+    - storage:/app/data/storage # only used when STORAGE_DRIVER=local
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shorts}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shorts}
+      POSTGRES_DB: ${POSTGRES_DB:-shorts}
+    # Tuned for a tiny footprint: this database only holds metadata and the search index.
+    command: >
+      postgres
+      -c shared_buffers=32MB
+      -c effective_cache_size=64MB
+      -c work_mem=2MB
+      -c maintenance_work_mem=16MB
+      -c max_connections=30
+      -c max_wal_size=64MB
+      -c min_wal_size=32MB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    build: ./backend
+    environment:
+      <<: *backend-env
+      PORT: 4000
+    mem_limit: 192m
+    expose:
+      - '4000'
+
+  worker:
+    <<: *backend
+    build: ./backend # same image as api (cached), declared so compose never tries to pull it
+    command: ['node', 'dist/worker.js']
+    # On SIGTERM the worker finishes in-flight jobs before exiting; give it time to do so.
+    stop_grace_period: 2m
+    healthcheck:
+      disable: true
+    mem_limit: 192m
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started # api builds the shared image and runs migrations first
+
+  web:
+    build: ./frontend
+    ports:
+      - '${WEB_PORT:-8080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 32m
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  storage:

@@ -1,0 +1,46 @@
+I want to build a UI and backend - ui in react, backend, nodejs
+i want to be able to upload mp4 and mov videos - they are shorts, 90seconds max, 
+
+
+User should be seeing 3 status, Pending Transcribing and Ready
+
+The task is after uploading shorts, they want to be able to see aI generated scripts
+Video upload ui
+list of uploaded videos with status
+transcript view with search box and highlighted results
+
+search should be semantically working
+
+--
+for backend we need api contract swagger or openapi
+
+file upload api
+implement endpoints for listing uploaded videos, polling status, searching within transcripts - either simple vector search or llm based semantic search, so basic in memory store is allowed
+
+they are ok with us to use sentences embeddings, cosine similarity, cloud based search api
+
+---
+We want to run with docker compose so reviewr can bring it up
+
+-- so i will provide you gemini ai apikey , so create a env for me 
+we will use cloudflare to storage the file storage, so write code for that and inthe env ask me for the things you need , also tell me how to find that 
+
+
+
+----
+Code will be evaluated on organization, clarity, clear documentation, maintainbility
+upload transcribe, search flows nd user flows
+
+well integrated STT and semantic search
+
+good practice for infra
+mvp against sampled data
+
+use a small db via docker image that can run on low consumption of disk and memory
+----
+
+Im gonna react bulletproof framework
+I want the code to be solid principles aligned
+I want test cases
+i want fake dummy authentication, but i dont want the tokens to be stored in browser storage, use only https response cookies 
+

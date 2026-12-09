@@ -1,0 +1,454 @@
+openapi: 3.0.3
+info:
+  title: Shorts Transcriber API
+  version: 1.0.0
+  description: |
+    Upload short videos (MP4/MOV, max 90 seconds), get AI-generated transcripts
+    (Gemini speech-to-text) and search them semantically (sentence embeddings + cosine similarity).
+
+    **Authentication** — `POST /api/auth/login` sets an `HttpOnly`, `Secure`, `SameSite=Strict`
+    session cookie. Browsers send it automatically; the token is never exposed to JavaScript.
+
+    **Video lifecycle** — `pending` → `transcribing` → `ready` (or `failed` after all retries).
+    Poll `GET /api/videos/{id}/status` until the video is `ready`.
+
+    **Storage** — video files and transcript JSON documents live in Cloudflare R2;
+    Postgres holds metadata and the semantic search index.
+servers:
+  - url: /
+security:
+  - sessionCookie: []
+tags:
+  - name: Auth
+  - name: Videos
+  - name: Search
+  - name: System
+
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      summary: Liveness and database connectivity check
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with a demo account
+      description: Sets the `session` cookie on success.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: demo }
+                password: { type: string, format: password, example: demo1234 }
+      responses:
+        '200':
+          description: Logged in
+          headers:
+            Set-Cookie:
+              description: '`session=<jwt>; Path=/api; HttpOnly; Secure; SameSite=Strict`'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out (clears the session cookie)
+      security: []
+      responses:
+        '204': { description: Logged out }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        '200':
+          description: The logged-in user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/videos:
+    get:
+      tags: [Videos]
+      summary: List the user's uploaded videos (newest first)
+      responses:
+        '200':
+          description: Videos with their current status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Video' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Videos]
+      summary: Upload a short video
+      description: |
+        Accepts one `.mp4` or `.mov` file of at most 90 seconds. The file is stored in R2
+        and queued for transcription; the response status is `pending`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Uploaded and queued
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Video' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422':
+          description: The video is longer than 90 seconds or has no duration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/videos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+    get:
+      tags: [Videos]
+      summary: Get one video
+      responses:
+        '200':
+          description: The video
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Video' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Videos]
+      summary: Delete a video, its transcript and stored files
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/videos/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+    get:
+      tags: [Videos]
+      summary: Poll a video's transcription status (lightweight)
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VideoStatusResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/videos/{id}/transcript:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+    get:
+      tags: [Videos]
+      summary: Get the AI-generated transcript (read from R2)
+      responses:
+        '200':
+          description: Timestamped transcript segments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transcript' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/NotReady' }
+
+  /api/videos/{id}/search:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+      - $ref: '#/components/parameters/Query'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Search]
+      summary: Semantic search within one video's transcript
+      description: |
+        Embeds the query and ranks transcript segments by cosine similarity.
+        Segments that also contain a query word get a small score boost (`keywordMatch`).
+      responses:
+        '200':
+          description: Matching segments, best first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/NotReady' }
+
+  /api/videos/{id}/media:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+    get:
+      tags: [Videos]
+      summary: Play the video
+      description: Redirects to a short-lived presigned R2 URL (or streams the file with the local storage driver).
+      responses:
+        '200':
+          description: Video stream (local storage driver)
+          content:
+            video/mp4: {}
+            video/quicktime: {}
+        '302':
+          description: Redirect to a presigned URL (R2 storage driver)
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/videos/{id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/VideoId'
+    post:
+      tags: [Videos]
+      summary: Re-queue a failed transcription
+      responses:
+        '200':
+          description: Video moved back to `pending`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Video' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Only failed videos can be retried
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/search:
+    get:
+      tags: [Search]
+      summary: Semantic search across all of the user's transcripts
+      parameters:
+        - $ref: '#/components/parameters/Query'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Matching segments from any ready video, best first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+
+  parameters:
+    VideoId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Query:
+      name: q
+      in: query
+      required: true
+      description: Natural-language search query
+      schema: { type: string, minLength: 1, maxLength: 200 }
+      example: what did they say about pricing
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of results (default 10)
+      schema: { type: integer, minimum: 1, maximum: 50 }
+
+  schemas:
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: string }
+        username: { type: string }
+
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+
+    VideoStatus:
+      type: string
+      enum: [pending, transcribing, ready, failed]
+      description: |
+        - `pending` — uploaded, waiting for a worker
+        - `transcribing` — speech-to-text and indexing in progress
+        - `ready` — transcript available and searchable
+        - `failed` — all attempts failed; see `errorMessage`, can be retried
+
+    Video:
+      type: object
+      required:
+        [id, originalName, mimeType, sizeBytes, durationSeconds, status, errorMessage,
+         language, summary, mediaUrl, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        originalName: { type: string, example: my-short.mp4 }
+        mimeType: { type: string, enum: [video/mp4, video/quicktime] }
+        sizeBytes: { type: integer, example: 10485760 }
+        durationSeconds: { type: number, example: 42.5 }
+        status: { $ref: '#/components/schemas/VideoStatus' }
+        errorMessage: { type: string, nullable: true }
+        language: { type: string, nullable: true, example: en }
+        summary: { type: string, nullable: true }
+        mediaUrl: { type: string, example: /api/videos/0d3c.../media }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    VideoStatusResponse:
+      type: object
+      required: [id, status, errorMessage, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/VideoStatus' }
+        errorMessage: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+
+    TranscriptSegment:
+      type: object
+      required: [index, startSeconds, endSeconds, text]
+      properties:
+        index: { type: integer }
+        startSeconds: { type: number, example: 3.2 }
+        endSeconds: { type: number, example: 6.8 }
+        text: { type: string }
+
+    Transcript:
+      type: object
+      required: [videoId, language, summary, model, createdAt, segments]
+      properties:
+        videoId: { type: string, format: uuid }
+        language: { type: string, nullable: true }
+        summary: { type: string, nullable: true }
+        model: { type: string, example: gemini-3.8-flash }
+        createdAt: { type: string, format: date-time }
+        segments:
+          type: array
+          items: { $ref: '#/components/schemas/TranscriptSegment' }
+
+    SearchHit:
+      type: object
+      required:
+        [videoId, videoName, segmentIndex, startSeconds, endSeconds, text, score, semanticScore, keywordMatch]
+      properties:
+        videoId: { type: string, format: uuid }
+        videoName: { type: string }
+        segmentIndex: { type: integer }
+        startSeconds: { type: number }
+        endSeconds: { type: number }
+        text: { type: string }
+        score:
+          type: number
+          description: Final relevance (semantic score + keyword boost, capped at 1)
+        semanticScore:
+          type: number
+          description: Cosine similarity between query and segment embeddings
+        keywordMatch:
+          type: boolean
+          description: True when the segment literally contains a query word
+
+    SearchResponse:
+      type: object
+      required: [query, results]
+      properties:
+        query: { type: string }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/SearchHit' }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: NOT_FOUND }
+            message: { type: string }
+            details: {}
+
+  responses:
+    ValidationError:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid session cookie
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found (or owned by another user)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotReady:
+      description: The video is not `ready` yet
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PayloadTooLarge:
+      description: File exceeds the upload size limit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnsupportedMediaType:
+      description: Not an MP4/MOV file
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
